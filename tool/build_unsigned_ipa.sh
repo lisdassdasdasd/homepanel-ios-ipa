@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 用 swiftc 交叉编译出 iOS 未签名 ipa
-# 1) 把 Gateway.swift / Nas.swift 追加进主源文件；2) 注入默认账号密码；3) 在「家里」头部下方插入 G100P 状态条 + 飞牛 NAS 状态条。
+# 1) 把 Gateway.swift / Nas.swift 追加进主源文件；2) 注入默认账号密码；
+# 3) 在「家里」头部下方插入 G100P 状态条 + 飞牛 NAS 状态条；4) 刷新间隔统一改成 2 秒。
 set -euo pipefail
 
 ROOT="${SRC_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -37,16 +38,31 @@ reps = [
     ('\n                ForEach(Catalog.groups) { group in\n',
      '\n                GatewayBar()\n                NasBar()\n                ForEach(Catalog.groups) { group in\n'),
 ]
+reps_all = [
+    # 刷新间隔统一 2 秒（G100P 卡、NAS 卡各一处）
+    ('try? await Task.sleep(nanoseconds: 5 * 1_000_000_000)',
+     'try? await Task.sleep(nanoseconds: 2 * 1_000_000_000)'),
+    ('HomePanel/1.5 (iPhone)', 'HomePanel/1.8 (iPhone)'),
+    ('HomePanel/1.6 (iPhone)', 'HomePanel/1.8 (iPhone)'),
+]
 for old, new in reps:
     if old in s:
         s = s.replace(old, new, 1)
         print('patched:', old.strip()[:48])
     else:
         print('MISS:', old.strip()[:48])
+for old, new in reps_all:
+    n = s.count(old)
+    if n:
+        s = s.replace(old, new)
+        print('patched x%d:' % n, old.strip()[:48])
+    else:
+        print('MISS:', old.strip()[:48])
 io.open(path, 'w', encoding='utf-8').write(s)
 assert '"%s"' % pwd in s, 'password not patched'
 assert 'GatewayBar()' in s, 'GatewayBar not inserted'
 assert 'NasBar()' in s, 'NasBar not inserted'
+assert 'nanoseconds: 2 * 1_000_000_000' in s, 'refresh interval not patched'
 PY
 
 echo "== 环境"
