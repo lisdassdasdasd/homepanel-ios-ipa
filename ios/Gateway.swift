@@ -57,9 +57,9 @@ final class GatewayStatus: ObservableObject {
             return
         }
         var req = URLRequest(url: u)
-        req.timeoutInterval = 12
+        req.timeoutInterval = 8
         req.cachePolicy = .reloadIgnoringLocalCacheData
-        req.setValue("HomePanel/1.4 (iPhone)", forHTTPHeaderField: "User-Agent")
+        req.setValue("HomePanel/1.5 (iPhone)", forHTTPHeaderField: "User-Agent")
         if !user.isEmpty {
             let token = Data("\(user):\(pass)".utf8).base64EncodedString()
             req.setValue("Basic \(token)", forHTTPHeaderField: "Authorization")
@@ -106,6 +106,7 @@ struct GatewayBar: View {
     @EnvironmentObject var vault: Vault
     @StateObject private var gw = GatewayStatus()
     @State private var pulse = false
+    @State private var ticking = false
 
     private var okColor: Color {
         switch gw.online {
@@ -228,12 +229,14 @@ struct GatewayBar: View {
         )
         .onAppear { pulse = true }
         .task {
+            ticking = true
             await gw.refresh(user: vault.username, pass: vault.password)
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 20 * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: 5 * 1_000_000_000)
                 if Task.isCancelled { break }
                 await gw.refresh(user: vault.username, pass: vault.password)
             }
+            ticking = false
         }
     }
 
@@ -244,6 +247,7 @@ struct GatewayBar: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                .contentTransition(.numericText())
             Text(title)
                 .font(.system(size: 9.5))
                 .foregroundStyle(tint.opacity(0.85))
@@ -251,6 +255,7 @@ struct GatewayBar: View {
                 .minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity)
+        .animation(.easeInOut(duration: 0.25), value: value)
     }
 
     private var sparkline: some View {
