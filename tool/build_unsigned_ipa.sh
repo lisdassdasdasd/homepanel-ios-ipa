@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 用 swiftc 交叉编译出 iOS 未签名 ipa
-# 编译前把默认账号密码写进去，做到“打开即用”。
+# 1) 把 Gateway.swift 追加进主源文件；2) 编译前注入默认账号密码并插入 G100P 状态条。
 set -euo pipefail
 
 ROOT="${SRC_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -16,6 +16,13 @@ exec > >(tee "$LOG") 2>&1
 
 SRC="$OUT/App.swift"
 cp "$ROOT/ios/App.swift" "$SRC"
+if [ -f "$ROOT/ios/Gateway.swift" ]; then
+  printf '\n' >> "$SRC"
+  cat "$ROOT/ios/Gateway.swift" >> "$SRC"
+  echo "appended: ios/Gateway.swift"
+else
+  echo "WARN: ios/Gateway.swift missing"
+fi
 
 python3 - "$SRC" "$PORTAL_USER" "$PORTAL_PASS" <<'PY'
 import sys, io
@@ -25,15 +32,17 @@ reps = [
     ('@Published var username: String = ""', '@Published var username: String = "%s"' % user),
     ('@Published var password: String = ""', '@Published var password: String = "%s"' % pwd),
     ('username = d.string(forKey: userKey) ?? ""', 'username = d.string(forKey: userKey) ?? "%s"' % user),
+    ('\n                header\n', '\n                GatewayBar()\n                header\n'),
 ]
 for old, new in reps:
     if old in s:
-        s = s.replace(old, new)
-        print('patched:', old[:40])
+        s = s.replace(old, new, 1)
+        print('patched:', old.strip()[:48])
     else:
-        print('MISS:', old[:40])
+        print('MISS:', old.strip()[:48])
 io.open(path, 'w', encoding='utf-8').write(s)
 assert '"%s"' % pwd in s, 'password not patched'
+assert 'GatewayBar()' in s, 'GatewayBar not inserted'
 PY
 
 echo "== 环境"
