@@ -15,11 +15,12 @@ echo "== 环境"
 xcodebuild -version || true
 SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
 echo "SDK=$SDK"
-
+set -x
 xcrun -sdk iphoneos swiftc \
   -sdk "$SDK" \
   -target arm64-apple-ios16.0 \
   -O \
+  -parse-as-library \
   -emit-executable \
   -o "$APP/HomePanel" \
   "$ROOT/ios/App.swift" \
@@ -27,6 +28,7 @@ xcrun -sdk iphoneos swiftc \
   -framework UIKit \
   -framework WebKit \
   -framework Security
+set +x
 
 echo "== 组装 .app"
 cp "$ROOT/ios/Info.plist" "$APP/Info.plist"
