@@ -9,6 +9,14 @@ private struct GwPayload: Decodable {
     let uptime: Double?
     let checked: String?
     let history: [Int]?
+    let cpu: Double?
+    let mem: Double?
+    let memUsed: Double?
+    let memTotal: Double?
+    let rx: Double?
+    let tx: Double?
+    let metricsAt: String?
+    let metricsNote: String?
 
     enum CodingKeys: String, CodingKey {
         case online
@@ -16,6 +24,14 @@ private struct GwPayload: Decodable {
         case uptime = "uptime_24h"
         case checked = "checked_at"
         case history
+        case cpu = "cpu_pct"
+        case mem = "mem_pct"
+        case memUsed = "mem_used_mb"
+        case memTotal = "mem_total_mb"
+        case rx = "rx_kbps"
+        case tx = "tx_kbps"
+        case metricsAt = "metrics_at"
+        case metricsNote = "metrics_note"
     }
 }
 
@@ -25,6 +41,14 @@ final class GatewayStatus: ObservableObject {
     @Published var uptime: Double? = nil
     @Published var checked: String = ""
     @Published var history: [Int] = []
+    @Published var cpu: Double? = nil
+    @Published var mem: Double? = nil
+    @Published var memUsed: Double? = nil
+    @Published var memTotal: Double? = nil
+    @Published var rx: Double? = nil
+    @Published var tx: Double? = nil
+    @Published var metricsAt: String = ""
+    @Published var metricsNote: String = ""
     @Published var error: String = ""
 
     func refresh(user: String, pass: String) async {
@@ -35,7 +59,7 @@ final class GatewayStatus: ObservableObject {
         var req = URLRequest(url: u)
         req.timeoutInterval = 12
         req.cachePolicy = .reloadIgnoringLocalCacheData
-        req.setValue("HomePanel/1.2 (iPhone)", forHTTPHeaderField: "User-Agent")
+        req.setValue("HomePanel/1.4 (iPhone)", forHTTPHeaderField: "User-Agent")
         if !user.isEmpty {
             let token = Data("\(user):\(pass)".utf8).base64EncodedString()
             req.setValue("Basic \(token)", forHTTPHeaderField: "Authorization")
@@ -62,6 +86,14 @@ final class GatewayStatus: ObservableObject {
             uptime = p.uptime
             checked = p.checked ?? ""
             history = p.history ?? []
+            cpu = p.cpu
+            mem = p.mem
+            memUsed = p.memUsed
+            memTotal = p.memTotal
+            rx = p.rx
+            tx = p.tx
+            metricsAt = p.metricsAt ?? ""
+            metricsNote = p.metricsNote ?? ""
             error = ""
         } catch {
             online = nil
@@ -96,6 +128,7 @@ struct GatewayBar: View {
         var parts: [String] = []
         if let ms = gw.latency { parts.append("隧道 \(ms) ms") }
         if !gw.checked.isEmpty { parts.append(gw.checked) }
+        if gw.cpu == nil && !gw.metricsNote.isEmpty { parts.append("指标待账号") }
         return parts.isEmpty ? "等待门户回传状态" : parts.joined(separator: " · ")
     }
 
@@ -104,54 +137,82 @@ struct GatewayBar: View {
         return String(format: "%.1f%%", u)
     }
 
+    private func pct(_ v: Double?) -> String {
+        guard let v = v else { return "—" }
+        return String(format: "%.0f%%", v)
+    }
+
+    private func speed(_ v: Double?) -> String {
+        guard let v = v else { return "—" }
+        if v >= 1024 * 1024 { return String(format: "%.1f MB/s", v / 1024 / 1024) }
+        if v >= 1024 { return String(format: "%.0f KB/s", v / 1024) }
+        return String(format: "%.0f B/s", v)
+    }
+
+    private var memDetail: String {
+        guard let used = gw.memUsed, let total = gw.memTotal, total > 0 else { return "内存" }
+        return String(format: "内存 %.0f/%.0fM", used, total)
+    }
+
     var body: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                if gw.online == true {
+        VStack(spacing: 10) {
+            HStack(spacing: 14) {
+                ZStack {
+                    if gw.online == true {
+                        Circle()
+                            .stroke(okColor, lineWidth: 5)
+                            .frame(width: 44, height: 44)
+                            .scaleEffect(pulse ? 1.6 : 1.0)
+                            .opacity(pulse ? 0.0 : 0.55)
+                            .animation(.easeOut(duration: 1.8).repeatForever(autoreverses: false), value: pulse)
+                    }
                     Circle()
-                        .stroke(okColor, lineWidth: 5)
-                        .frame(width: 44, height: 44)
-                        .scaleEffect(pulse ? 1.6 : 1.0)
-                        .opacity(pulse ? 0.0 : 0.55)
-                        .animation(.easeOut(duration: 1.8).repeatForever(autoreverses: false), value: pulse)
-                }
-                Circle()
-                    .fill(LinearGradient(colors: [Color(hex: 0x10B981), Color(hex: 0x6EE7B7)],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                Image(systemName: "antenna.radiowaves.left.and.right")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
-            .frame(width: 46, height: 46)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text("G100P 光猫")
-                        .font(.system(size: 15, weight: .semibold))
+                        .fill(LinearGradient(colors: [Color(hex: 0x10B981), Color(hex: 0x6EE7B7)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(.white)
-                    Text(statusText)
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(okColor)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(okColor.opacity(0.16)))
                 }
-                Text(detailText)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(gw.error.isEmpty ? Color.white.opacity(0.55) : Color(hex: 0xFF8A8E))
-                    .lineLimit(1)
+                .frame(width: 46, height: 46)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text("G100P 光猫")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Text(statusText)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(okColor)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(okColor.opacity(0.16)))
+                    }
+                    Text(detailText)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(gw.error.isEmpty ? Color.white.opacity(0.55) : Color(hex: 0xFF8A8E))
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(uptimeText)
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                    Text("24h 可用")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.white.opacity(0.45))
+                    sparkline
+                }
             }
 
-            Spacer(minLength: 4)
+            Divider().overlay(Color.white.opacity(0.08))
 
-            VStack(alignment: .trailing, spacing: 3) {
-                Text(uptimeText)
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
-                Text("24h 可用")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.white.opacity(0.45))
-                sparkline
+            HStack(spacing: 0) {
+                metric(title: "CPU", value: pct(gw.cpu), tint: Color(hex: 0x60A5FA))
+                metric(title: memDetail, value: pct(gw.mem), tint: Color(hex: 0xA78BFA))
+                metric(title: "↓ 下载", value: speed(gw.rx), tint: Color(hex: 0x34D399))
+                metric(title: "↑ 上传", value: speed(gw.tx), tint: Color(hex: 0xFBBF24))
             }
         }
         .padding(.horizontal, 14)
@@ -174,6 +235,22 @@ struct GatewayBar: View {
                 await gw.refresh(user: vault.username, pass: vault.password)
             }
         }
+    }
+
+    private func metric(title: String, value: String, tint: Color) -> some View {
+        VStack(spacing: 3) {
+            Text(value)
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(title)
+                .font(.system(size: 9.5))
+                .foregroundStyle(tint.opacity(0.85))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private var sparkline: some View {
