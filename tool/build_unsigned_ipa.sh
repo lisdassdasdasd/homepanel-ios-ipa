@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 用 swiftc 交叉编译出 iOS 未签名 ipa
-# 1) 把 Gateway.swift 追加进主源文件；2) 编译前注入默认账号密码并插入 G100P 状态条。
+# 1) 把 Gateway.swift 追加进主源文件；2) 注入默认账号密码；3) 在「家里」头部下方插入 G100P 状态条。
 set -euo pipefail
 
 ROOT="${SRC_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -32,7 +32,8 @@ reps = [
     ('@Published var username: String = ""', '@Published var username: String = "%s"' % user),
     ('@Published var password: String = ""', '@Published var password: String = "%s"' % pwd),
     ('username = d.string(forKey: userKey) ?? ""', 'username = d.string(forKey: userKey) ?? "%s"' % user),
-    ('\n                header\n', '\n                GatewayBar()\n                header\n'),
+    ('\n                ForEach(Catalog.groups) { group in\n',
+     '\n                GatewayBar()\n                ForEach(Catalog.groups) { group in\n'),
 ]
 for old, new in reps:
     if old in s:
