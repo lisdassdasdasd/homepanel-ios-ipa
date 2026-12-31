@@ -1,7 +1,7 @@
 import SwiftUI
 import Foundation
 
-// NAS card source. Appended by tool/build_unsigned_ipa.sh into the single-file build.
+// 飞牛 NAS(fnOS) 状态卡：数据来自门户侧 /nas.json（由 App 每 5 秒刷新）
 
 private struct NasDisk: Decodable {
     let path: String?
@@ -17,6 +17,16 @@ private struct NasDisk: Decodable {
     }
 }
 
+private struct NasDiskTemp: Decodable {
+    let label: String?
+    let tempC: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case label
+        case tempC = "temp_c"
+    }
+}
+
 private struct NasPayload: Decodable {
     let online: Bool
     let checked: String?
@@ -28,7 +38,9 @@ private struct NasPayload: Decodable {
     let memTotal: Double?
     let rx: Double?
     let tx: Double?
-    let temp: Double?
+    let cpuTemp: Double?
+    let diskTemp: Double?
+    let diskTemps: [NasDiskTemp]?
     let disks: [NasDisk]?
 
     enum CodingKeys: String, CodingKey {
@@ -42,7 +54,9 @@ private struct NasPayload: Decodable {
         case memTotal = "mem_total_mb"
         case rx = "rx_kbps"
         case tx = "tx_kbps"
-        case temp = "temp_c"
+        case cpuTemp = "cpu_temp_c"
+        case diskTemp = "disk_temp_c"
+        case diskTemps = "disk_temps"
         case disks
     }
 }
@@ -50,6 +64,7 @@ private struct NasPayload: Decodable {
 final class NasStatus: ObservableObject {
     @Published var online: Bool? = nil
     @Published var checked: String = ""
+    @Published var clock: String = ""
     @Published var uptime: Double? = nil
     @Published var cpu: Double? = nil
     @Published var load1: Double? = nil
@@ -58,7 +73,8 @@ final class NasStatus: ObservableObject {
     @Published var memTotal: Double? = nil
     @Published var rx: Double? = nil
     @Published var tx: Double? = nil
-    @Published var temp: Double? = nil
+    @Published var cpuTemp: Double? = nil
+    @Published var diskTemp: Double? = nil
     @Published var diskPct: Double? = nil
     @Published var diskText: String = ""
     @Published var error: String = ""
@@ -71,7 +87,7 @@ final class NasStatus: ObservableObject {
         var req = URLRequest(url: u)
         req.timeoutInterval = 8
         req.cachePolicy = .reloadIgnoringLocalCacheData
-        req.setValue("HomePanel/1.6 (iPhone)", forHTTPHeaderField: "User-Agent")
+        req.setValue("HomePanel/1.7 (iPhone)", forHTTPHeaderField: "User-Agent")
         if !user.isEmpty {
             let token = Data("\(user):\(pass)".utf8).base64EncodedString()
             req.setValue("Basic \(token)", forHTTPHeaderField: "Authorization")
@@ -95,6 +111,11 @@ final class NasStatus: ObservableObject {
             let p = try JSONDecoder().decode(NasPayload.self, from: data)
             online = p.online
             checked = p.checked ?? ""
+            if checked.count >= 19 {
+                clock = String(checked.suffix(8))
+            } else {
+                clock = checked
+            }
             uptime = p.uptime
             cpu = p.cpu
             load1 = p.load1
@@ -103,7 +124,11 @@ final class NasStatus: ObservableObject {
             memTotal = p.memTotal
             rx = p.rx
             tx = p.tx
-            temp = p.temp
+            cpuTemp = p.cpuTemp
+            diskTemp = p.diskTemp
+            if diskTemp == nil, let list = p.diskTemps {
+                diskTemp = list.compactMap { $0.tempC }.max()
+            }
             if let d = p.disks?.first {
                 diskPct = d.usedPct
                 if let used = d.usedGB, let total = d.totalGB {
@@ -142,10 +167,18 @@ struct NasBar: View {
     private var detailText: String {
         if !ns.error.isEmpty { return ns.error }
         var parts: [String] = []
-        if let t = ns.temp { parts.append(String(format: "%.0f°C", t)) }
         if let l = ns.load1 { parts.append(String(format: "负载 %.2f", l)) }
-        if !ns.checked.isEmpty { parts.append(ns.checked) }
+        if let t = ns.cpuTemp { parts.append(String(format: "CPU %.0f°C", t)) }
+        if !ns.diskText.isEmpty { parts.append("/vol1 \(ns.diskText)") }
         return parts.isEmpty ? "等待门户回传状态" : parts.joined(separator: " · ")
+    }
+
+    private var uptimeText: String {
+        guard let sec = ns.uptime else { return "—" }
+        let days = Int(sec) / 86400
+        let hours = (Int(sec) % 86400) / 3600
+        if days > 0 { return "\(days)天\(hours)时" }
+        return "\(hours)时"
     }
 
     private func pct(_ v: Double?) -> String {
@@ -163,6 +196,11 @@ struct NasBar: View {
     private var memDetail: String {
         guard let used = ns.memUsed, let total = ns.memTotal, total > 0 else { return "内存" }
         return String(format: "内存 %.1f/%.0fG", used / 1024.0, total / 1024.0)
+    }
+
+    private func temp(_ v: Double?) -> String {
+        guard let v = v else { return "—" }
+        return String(format: "%.0f°C", v)
     }
 
     var body: some View {
@@ -206,34 +244,27 @@ struct NasBar: View {
 
                 Spacer(minLength: 4)
 
-                VStack(alignment: .trailing, spacing: 3) {
-                    Text(pct(ns.diskPct))
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(uptimeText)
                         .font(.system(size: 15, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white)
-                    Text(ns.diskText.isEmpty ? "/vol1 占用" : "/vol1 \(ns.diskText)")
+                    Text("已运行")
                         .font(.system(size: 9.5))
                         .foregroundStyle(.white.opacity(0.45))
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.12)).frame(width: 52, height: 4)
-                        Capsule()
-                            .fill(LinearGradient(colors: [Color(hex: 0x38BDF8), Color(hex: 0x0EA5E9)],
-                                                 startPoint: .leading, endPoint: .trailing))
-                            .frame(width: max(3, 52 * CGFloat(min(1.0, (ns.diskPct ?? 0) / 100.0))), height: 4)
-                            .animation(.easeInOut(duration: 0.4), value: ns.diskPct)
-                    }
                 }
             }
 
             Divider().overlay(Color.white.opacity(0.08))
 
             HStack(spacing: 0) {
+                metric(title: "时间", value: ns.clock.isEmpty ? "—" : ns.clock, tint: Color(hex: 0x94A3B8))
                 metric(title: "CPU", value: pct(ns.cpu), tint: Color(hex: 0x60A5FA))
                 metric(title: memDetail, value: pct(ns.memPct), tint: Color(hex: 0xA78BFA))
-                metric(title: "↓ 下载", value: speed(ns.rx), tint: Color(hex: 0x34D399))
-                metric(title: "↑ 上传", value: speed(ns.tx), tint: Color(hex: 0xFBBF24))
+                metric(title: "硬盘温度", value: temp(ns.diskTemp), tint: Color(hex: 0xFB923C))
+                metric(title: "硬盘使用量", value: pct(ns.diskPct), tint: Color(hex: 0x34D399))
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 13)
         .padding(.vertical, 12)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -258,16 +289,16 @@ struct NasBar: View {
     private func metric(title: String, value: String, tint: Color) -> some View {
         VStack(spacing: 3) {
             Text(value)
-                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white)
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(0.55)
                 .contentTransition(.numericText())
             Text(title)
-                .font(.system(size: 9.5))
+                .font(.system(size: 9))
                 .foregroundStyle(tint.opacity(0.85))
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(0.55)
         }
         .frame(maxWidth: .infinity)
         .animation(.easeInOut(duration: 0.25), value: value)
