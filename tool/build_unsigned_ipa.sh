@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 用 swiftc 交叉编译出 iOS 未签名 ipa
-# 1) 把 Gateway.swift 追加进主源文件；2) 注入默认账号密码；3) 在「家里」头部下方插入 G100P 状态条。
+# 1) 把 Gateway.swift / Nas.swift 追加进主源文件；2) 注入默认账号密码；3) 在「家里」头部下方插入 G100P 状态条 + 飞牛 NAS 状态条。
 set -euo pipefail
 
 ROOT="${SRC_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -16,13 +16,15 @@ exec > >(tee "$LOG") 2>&1
 
 SRC="$OUT/App.swift"
 cp "$ROOT/ios/App.swift" "$SRC"
-if [ -f "$ROOT/ios/Gateway.swift" ]; then
-  printf '\n' >> "$SRC"
-  cat "$ROOT/ios/Gateway.swift" >> "$SRC"
-  echo "appended: ios/Gateway.swift"
-else
-  echo "WARN: ios/Gateway.swift missing"
-fi
+for extra in Gateway.swift Nas.swift; do
+  if [ -f "$ROOT/ios/$extra" ]; then
+    printf '\n' >> "$SRC"
+    cat "$ROOT/ios/$extra" >> "$SRC"
+    echo "appended: ios/$extra"
+  else
+    echo "WARN: ios/$extra missing"
+  fi
+done
 
 python3 - "$SRC" "$PORTAL_USER" "$PORTAL_PASS" <<'PY'
 import sys, io
@@ -33,7 +35,7 @@ reps = [
     ('@Published var password: String = ""', '@Published var password: String = "%s"' % pwd),
     ('username = d.string(forKey: userKey) ?? ""', 'username = d.string(forKey: userKey) ?? "%s"' % user),
     ('\n                ForEach(Catalog.groups) { group in\n',
-     '\n                GatewayBar()\n                ForEach(Catalog.groups) { group in\n'),
+     '\n                GatewayBar()\n                NasBar()\n                ForEach(Catalog.groups) { group in\n'),
 ]
 for old, new in reps:
     if old in s:
@@ -44,6 +46,7 @@ for old, new in reps:
 io.open(path, 'w', encoding='utf-8').write(s)
 assert '"%s"' % pwd in s, 'password not patched'
 assert 'GatewayBar()' in s, 'GatewayBar not inserted'
+assert 'NasBar()' in s, 'NasBar not inserted'
 PY
 
 echo "== 环境"
