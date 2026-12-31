@@ -100,25 +100,53 @@ enum ProbeState: Equatable {
     case unknown, online, offline
 }
 
+struct ProbeResult {
+    var state: ProbeState
+    var detail: String
+}
+
 enum Probe {
-    static func check(_ urlString: String, user: String, pass: String) async -> ProbeState {
-        guard let u = URL(string: urlString) else { return .offline }
+    static func text(for error: Error) -> String {
+        let e = error as NSError
+        if e.domain == NSURLErrorDomain {
+            switch e.code {
+            case NSURLErrorCannotFindHost: return "DNS 解析失败(-1003)"
+            case NSURLErrorCannotConnectToHost: return "连不上服务器(-1004)"
+            case NSURLErrorNetworkConnectionLost: return "连接被断开(-1005)"
+            case NSURLErrorTimedOut: return "请求超时(-1001)"
+            case NSURLErrorSecureConnectionFailed: return "TLS 握手失败(-1200)"
+            case NSURLErrorServerCertificateUntrusted: return "证书不受信任(-1202)"
+            case NSURLErrorNotConnectedToInternet: return "设备无网络(-1009)"
+            case NSURLErrorAppTransportSecurityRequiresSecureConnection: return "被 ATS 拦住(-1022)"
+            default: return "网络错误(-\(e.code))"
+            }
+        }
+        return e.localizedDescription
+    }
+
+    static func check(_ urlString: String, user: String, pass: String) async -> ProbeResult {
+        guard let u = URL(string: urlString) else { return ProbeResult(state: .offline, detail: "地址无效") }
         var req = URLRequest(url: u)
-        req.httpMethod = "HEAD"
-        req.timeoutInterval = 12
-        req.setValue("HomePanel/1.0 (iPhone)", forHTTPHeaderField: "User-Agent")
+        req.httpMethod = "GET"
+        req.timeoutInterval = 15
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("HomePanel/1.1 (iPhone)", forHTTPHeaderField: "User-Agent")
         if !user.isEmpty {
             let token = Data("\(user):\(pass)".utf8).base64EncodedString()
             req.setValue("Basic \(token)", forHTTPHeaderField: "Authorization")
         }
         do {
             let (_, resp) = try await URLSession.shared.data(for: req)
-            guard let http = resp as? HTTPURLResponse else { return .offline }
-            if (200..<400).contains(http.statusCode) { return .online }
-            if http.statusCode == 405 { return .online }
-            return .offline
+            guard let http = resp as? HTTPURLResponse else {
+                return ProbeResult(state: .offline, detail: "无 HTTP 响应")
+            }
+            let code = http.statusCode
+            if (200..<400).contains(code) { return ProbeResult(state: .online, detail: "\(code)") }
+            if code == 405 { return ProbeResult(state: .online, detail: "405") }
+            if code == 401 || code == 403 { return ProbeResult(state: .offline, detail: "HTTP \(code) 账号密码不对") }
+            return ProbeResult(state: .offline, detail: "HTTP \(code)")
         } catch {
-            return .offline
+            return ProbeResult(state: .offline, detail: text(for: error))
         }
     }
 }
@@ -128,7 +156,8 @@ enum Probe {
 enum Keychain {
     static let service = "com.lisdass.homepanel"
 
-    static func save(_ value: String, account: String) {
+    @discardableResult
+    static func save(_ value: String, account: String) -> Bool {
         let data = Data(value.utf8)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -139,7 +168,7 @@ enum Keychain {
         var add = query
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        SecItemAdd(add as CFDictionary, nil)
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
     static func load(account: String) -> String? {
@@ -177,6 +206,7 @@ final class Vault: ObservableObject {
 
     private let userKey = "hp.user"
     private let rememberKey = "hp.remember"
+    private let fallbackKey = "hp.pass.fb"
 
     init() {
         load()
@@ -188,8 +218,14 @@ final class Vault: ObservableObject {
         if d.object(forKey: rememberKey) != nil {
             remember = d.bool(forKey: rememberKey)
         }
-        if remember, let saved = Keychain.load(account: "password") {
-            password = saved
+        if remember {
+            if let saved = Keychain.load(account: "password"), !saved.isEmpty {
+                password = saved
+            } else if let raw = d.string(forKey: fallbackKey),
+                      let data = Data(base64Encoded: raw),
+                      let text = String(data: data, encoding: .utf8) {
+                password = text
+            }
         }
         ready = !username.isEmpty && !password.isEmpty
     }
@@ -202,9 +238,15 @@ final class Vault: ObservableObject {
         d.set(user, forKey: userKey)
         d.set(remember, forKey: rememberKey)
         if remember {
-            Keychain.save(pass, account: "password")
+            let ok = Keychain.save(pass, account: "password")
+            if !ok {
+                d.set(Data(pass.utf8).base64EncodedString(), forKey: fallbackKey)
+            } else {
+                d.removeObject(forKey: fallbackKey)
+            }
         } else {
             Keychain.delete(account: "password")
+            d.removeObject(forKey: fallbackKey)
         }
         ready = !user.isEmpty && !pass.isEmpty
     }
@@ -214,6 +256,7 @@ final class Vault: ObservableObject {
 
 final class LiveStatus: ObservableObject {
     @Published var states: [String: ProbeState] = [:]
+    @Published var details: [String: String] = [:]
     @Published var busy: Bool = false
     @Published var updated: Date? = nil
 
@@ -222,7 +265,8 @@ final class LiveStatus: ObservableObject {
         if busy { return }
         busy = true
         var result: [String: ProbeState] = [:]
-        await withTaskGroup(of: (String, ProbeState).self) { group in
+        var info: [String: String] = [:]
+        await withTaskGroup(of: (String, ProbeResult).self) { group in
             for item in Catalog.all {
                 let u = item.urlString
                 let id = item.id
@@ -231,10 +275,12 @@ final class LiveStatus: ObservableObject {
                 }
             }
             for await pair in group {
-                result[pair.0] = pair.1
+                result[pair.0] = pair.1.state
+                info[pair.0] = pair.1.detail
             }
         }
         states = result
+        details = info
         updated = Date()
         busy = false
     }
@@ -245,6 +291,7 @@ final class LiveStatus: ObservableObject {
 struct ServiceCard: View {
     let item: ServiceItem
     let state: ProbeState
+    var detail: String = ""
 
     private var dotColor: Color {
         switch state {
@@ -271,9 +318,9 @@ struct ServiceCard: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                Text(item.subtitle)
+                Text(state == .offline && !detail.isEmpty ? detail : item.subtitle)
                     .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(state == .offline ? Color(hex: 0xFF8A8E) : .white.opacity(0.55))
                     .lineLimit(1)
             }
 
@@ -316,6 +363,7 @@ struct WebView: UIViewRepresentable {
 
         guard let u = URL(string: urlString) else { return wv }
         var req = URLRequest(url: u)
+        req.timeoutInterval = 30
         if !user.isEmpty {
             let token = Data("\(user):\(pass)".utf8).base64EncodedString()
             req.setValue("Basic \(token)", forHTTPHeaderField: "Authorization")
@@ -434,9 +482,9 @@ struct SettingsSheet: View {
                             testing = true
                             testText = nil
                             Task {
-                                let st = await Probe.check(Catalog.url("panel"), user: user, pass: pass)
+                                let r = await Probe.check(Catalog.url("panel"), user: user, pass: pass)
                                 await MainActor.run {
-                                    testText = st == .online ? "通过：门户可达，账号密码正确" : "失败：连不上或密码不对"
+                                    testText = r.state == .online ? "通过：门户可达（\(r.detail)）" : "失败：\(r.detail)"
                                     testing = false
                                 }
                             }
@@ -536,7 +584,9 @@ struct RootView: View {
                             Button {
                                 active = item
                             } label: {
-                                ServiceCard(item: item, state: status.states[item.id] ?? .unknown)
+                                ServiceCard(item: item,
+                                            state: status.states[item.id] ?? .unknown,
+                                            detail: status.details[item.id] ?? "")
                             }
                             .buttonStyle(.plain)
                         }
@@ -620,17 +670,18 @@ struct RootView: View {
                     .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
                         .stroke(Theme.stroke, lineWidth: 1))
             )
+
+            if let d = status.details["panel"], !d.isEmpty, status.updated != nil {
+                Text("诊断 · panel: \(d)")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
         }
     }
 
     private func reload() async {
-        guard vault.ready else { return }
-        await status.refresh(user: vault.username, pass: vault.passForUse)
+        await status.refresh(user: vault.username, pass: vault.password)
     }
-}
-
-extension Vault {
-    var passForUse: String { password }
 }
 
 // MARK: - 入口
