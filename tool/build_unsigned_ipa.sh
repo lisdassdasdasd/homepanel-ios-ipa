@@ -2,6 +2,7 @@
 # 用 swiftc 交叉编译出 iOS 未签名 ipa
 # 1) 把 Gateway.swift / Nas.swift 追加进主源文件；2) 注入默认账号密码；
 # 3) 在「家里」头部下方插入 G100P 状态条 + 飞牛 NAS 状态条；4) 刷新间隔统一改成 2 秒。
+# 重跑标签：re-run 2s refresh (v1.8)
 set -euo pipefail
 
 ROOT="${SRC_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
