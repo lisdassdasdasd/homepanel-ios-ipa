@@ -32,14 +32,15 @@ jobs:
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: HomePanel-build
+          name: HomePanel-build-${{ github.run_number }}
           path: build/
       - name: 发布到 Release
         if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="ios-unsigned-$(date +%Y%m%d-%H%M)"
+          TAG="ios-unsigned-$(date +%Y%m%d-%H%M%S)-${GITHUB_RUN_NUMBER}"
           gh release create "$TAG" build/HomePanel-unsigned.ipa \
             --title "家里 iOS 未签名包 $TAG" \
-            --notes "unsigned ipa | $(cat build/sha256.txt 2>/dev/null)" || echo "release 失败"
+            --notes "unsigned ipa | $(cat build/sha256.txt 2>/dev/null) | commit ${GITHUB_SHA}" || echo "release 失败"
+          gh release list --limit 3
