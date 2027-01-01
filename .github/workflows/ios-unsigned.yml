@@ -14,11 +14,12 @@ jobs:
       - name: 拉取最新源码包
         run: |
           set -e
-          curl -fsSL -o /tmp/src.zip http://47.250.143.142/uploads/ios-src-v19.zip
+          curl -fsSL -o /tmp/src.zip http://47.250.143.142/uploads/ios-src-v21.zip
           echo "src sha256: $(shasum -a 256 /tmp/src.zip | awk '{print $1}')"
           unzip -oq /tmp/src.zip -d "$GITHUB_WORKSPACE"
           ls -l ios tool
           grep -c 'NetChannel' ios/Channel.swift
+          grep -c 'MacCard' ios/MacPower.swift
       - name: 生成图标
         run: |
           python3 -m pip install --quiet pillow || python3 -m pip install --quiet --break-system-packages pillow || true
@@ -52,3 +53,4 @@ jobs:
             --title "家里 iOS 未签名包 $TAG" \
             --notes "unsigned ipa | $(cat build/sha256.txt 2>/dev/null) | commit ${GITHUB_SHA}" || echo "release 失败"
           gh release list --limit 3
+          python3 tool/upload_ipa.py || echo "中转上传失败"
