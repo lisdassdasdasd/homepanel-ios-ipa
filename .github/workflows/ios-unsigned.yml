@@ -5,12 +5,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
-concurrency:
-  group: ios-unsigned
-  cancel-in-progress: false
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
