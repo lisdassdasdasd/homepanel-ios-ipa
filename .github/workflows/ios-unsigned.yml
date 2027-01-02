@@ -14,12 +14,13 @@ jobs:
       - name: 拉取最新源码包
         run: |
           set -e
-          curl -fsSL -o /tmp/src.zip http://47.250.143.142/uploads/ios-src-v21.zip
+          curl -fsSL -o /tmp/src.zip http://47.250.143.142/uploads/ios-src-v22.zip
           echo "src sha256: $(shasum -a 256 /tmp/src.zip | awk '{print $1}')"
           unzip -oq /tmp/src.zip -d "$GITHUB_WORKSPACE"
           ls -l ios tool
           grep -c 'NetChannel' ios/Channel.swift
           grep -c 'MacCard' ios/MacPower.swift
+          grep -n 'hpData' ios/Channel.swift | head -3
       - name: 生成图标
         run: |
           python3 -m pip install --quiet pillow || python3 -m pip install --quiet --break-system-packages pillow || true
