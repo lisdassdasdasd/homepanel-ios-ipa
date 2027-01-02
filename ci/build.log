@@ -1,0 +1,21 @@
+appended: ios/Gateway.swift
+appended: ios/Nas.swift
+appended: ios/Channel.swift
+appended: ios/Proxy.swift
+appended: ios/MacPower.swift
+patched: @Published var username: String = ""
+patched: @Published var password: String = ""
+patched: username = d.string(forKey: userKey) ?? ""
+patched: ForEach(Catalog.groups) { group in
+patched x3: try? await Task.sleep(nanoseconds: 5 * 1_000_000
+== 环境
+Xcode 16.4
+Build version 16F6
+SDK=/Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk
++ xcrun -sdk iphoneos swiftc -sdk /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk -target arm64-apple-ios16.0 -O -parse-as-library -emit-executable -o /Users/runner/work/homepanel-ios-ipa/homepanel-ios-ipa/build/Payload/HomePanel.app/HomePanel /Users/runner/work/homepanel-ios-ipa/homepanel-ios-ipa/build/App.swift -framework SwiftUI -framework UIKit -framework WebKit -framework Security
++ set +x
+== 组装 .app
+/Users/runner/work/homepanel-ios-ipa/homepanel-ios-ipa/build/Payload/HomePanel.app/Info.plist: OK
+== 打包 ipa
+-rw-r--r--  1 runner  staff   360K Jan  2 08:26 /Users/runner/work/homepanel-ios-ipa/homepanel-ios-ipa/build/HomePanel-unsigned.ipa
+b790f7007b1ae4a41e87a8472c0a5f24634baf4d31831724eecbf543e740f0a6  /Users/runner/work/homepanel-ios-ipa/homepanel-ios-ipa/build/HomePanel-unsigned.ipa
